@@ -1,0 +1,16 @@
+{
+  "CleanHealth.Reference.StockEFT.gz": "StockEFT.atlas.gz",
+  "CleanHealth.Reference.Photo1.gz": "Photo1.atlas.gz",
+  "CleanHealth.Reference.Photo2.gz": "Photo2.atlas.gz",
+  "CleanHealth.Reference.Photo3.gz": "Photo3.atlas.gz",
+  "CleanHealth.Reference.Clean.gz": "Clean.atlas.gz",
+  "CleanHealth.NativeFill.battle_head": "battle_head.bin",
+  "CleanHealth.NativeFill.battle_chest": "battle_chest.bin",
+  "CleanHealth.NativeFill.battle_belly": "battle_belly.bin",
+  "CleanHealth.NativeFill.battle_hand_left": "battle_hand_left.bin",
+  "CleanHealth.NativeFill.battle_hand_right": "battle_hand_right.bin",
+  "CleanHealth.NativeFill.battle_leg_left": "battle_leg_left.bin",
+  "CleanHealth.NativeFill.battle_leg_right": "battle_leg_right.bin",
+  "CleanHealth.StockShadow": "StockShadow.bin",
+  "CleanHealth.LeftArmFill": "LeftArmFill.bin"
+}
