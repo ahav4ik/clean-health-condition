@@ -12,46 +12,47 @@ namespace Codex.Spt.CleanHealthCondition
             private readonly Sprite source;
             private readonly byte[] original;
             private readonly Color32[] pixels;
-            private Sprite clipped;
-            private Sprite adjusted;
-            private int fill = 100;
+            private readonly int part;
+            private readonly Variant full = new(), adjusted = new();
+            private sealed class Variant
+            {
+                internal Sprite Sprite;
+                internal int Fill, Geometry;
+            }
 
             internal NativeBodyFill(Sprite source, int index)
             {
                 this.source = source;
+                part = index - 1;
                 original = ReadResource(index);
-                pixels = new Color32[Widths[index] * Heights[index] * Scale * Scale];
+                pixels = new Color32[LimbGeometry.PixelCount(part)];
             }
 
             internal Sprite AtOpacity(int selected)
             {
-                if (selected == 100)
-                {
-                    if (clipped == null)
-                    {
-                        ApplyToPixels(original, pixels, 100);
-                        clipped = CreateVariant(source, pixels, Scale, false);
-                    }
-                    return clipped;
-                }
-                if (selected == fill && adjusted != null) return adjusted;
+                var variant = selected == 100 ? full : adjusted;
+                int geometry = (roundShoulder ? 1 : 0) | (smoothRightArm ? 2 : 0) | (strictDamage ? 4 : 0);
+                if (variant.Sprite != null && variant.Fill == selected && variant.Geometry == geometry)
+                    return variant.Sprite;
                 ApplyToPixels(original, pixels, selected);
-                if (adjusted == null)
-                    adjusted = CreateVariant(source, pixels, Scale, true);
+                var styled = artwork.StyleNative(pixels, part, roundShoulder, smoothRightArm, strictDamage);
+                if (variant.Sprite == null)
+                    variant.Sprite = CreateVariant(source, styled, Scale);
                 else
                 {
-                    Texture2D texture = adjusted.texture;
-                    texture.SetPixels32(pixels);
+                    Texture2D texture = variant.Sprite.texture;
+                    texture.SetPixels32(styled, 0);
                     texture.Apply(false, false);
                 }
-                fill = selected;
-                return adjusted;
+                variant.Fill = selected;
+                variant.Geometry = geometry;
+                return variant.Sprite;
             }
 
             internal void Destroy()
             {
-                if (adjusted != null) DestroyVariant(adjusted);
-                if (clipped != null) DestroyVariant(clipped);
+                if (adjusted.Sprite != null) DestroyVariant(adjusted.Sprite);
+                if (full.Sprite != null) DestroyVariant(full.Sprite);
             }
 
             internal static byte[] ReadResource(int index)
@@ -75,7 +76,7 @@ namespace Codex.Spt.CleanHealthCondition
                     int offset = index * 4;
                     int amount = 25500 - (100 - opacity) * original[weightOffset + index];
                     byte alpha = (byte)((original[offset + 3] * amount + 12750) / 25500);
-                    pixels[index] = new Color32(original[offset], original[offset + 1], original[offset + 2], alpha);
+                    pixels[index] = Pixels.Rgba(original[offset], original[offset + 1], original[offset + 2], alpha);
                 }
             }
         }

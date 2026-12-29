@@ -1,23 +1,22 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using System.Runtime.CompilerServices;
+using BepInEx.Unity.IL2CPP;
+using SPTushonka.Reflection.Patching;
 using System.Threading;
 using BepInEx;
 using BepInEx.Configuration;
 using EFT.HealthSystem;
 using EFT.UI;
-using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UI;
 
-[assembly: AssemblyVersion("1.10.0.0")]
-
 namespace Codex.Spt.CleanHealthCondition
 {
-    [BepInPlugin(Id, "Clean Health Condition", "1.10.0")]
+    [BepInPlugin(Id, "Clean Health Condition", "2.0.0")]
     [BepInProcess("EscapeFromTarkov.exe")]
-    public sealed partial class Plugin : BaseUnityPlugin
+    [BepInDependency("com.sptushonka.core", ">=5.0.1 <5.0.2")]
+    public sealed partial class Plugin : BasePlugin
     {
         public const string Id = "local.codex.spt.cleanhealthcondition";
         private const int BackgroundWidth = 148;
@@ -34,19 +33,23 @@ namespace Codex.Spt.CleanHealthCondition
         private static readonly int[] Heights = { BackgroundHeight, 45, 64, 50, 98, 97, 170, 129 };
         private static Plugin instance;
 
-        private readonly List<WeakReference<CharacterHealthPanel>> panels = new List<WeakReference<CharacterHealthPanel>>();
-        private readonly ConditionalWeakTable<CharacterHealthPanel, PanelState> states =
-            new ConditionalWeakTable<CharacterHealthPanel, PanelState>();
-        private readonly ConditionalWeakTable<Image, Layer> bodyLayers = new ConditionalWeakTable<Image, Layer>();
-        private readonly Dictionary<Contour, ContourArt> contours = new Dictionary<Contour, ContourArt>();
-        private readonly Dictionary<Sprite, NativeBodyFill> bodyFills = new Dictionary<Sprite, NativeBodyFill>();
+        // Keep wrappers alive while their Unity objects exist. IL2CPP can otherwise
+        // materialize a different managed wrapper for the same native Image.
+        private readonly List<PanelState> panels = new();
+        private readonly Dictionary<IntPtr, Layer> bodyLayers = new();
+        private readonly Dictionary<Contour, ContourArt> contours = new();
+        private readonly Dictionary<Sprite, NativeBodyFill> bodyFills = new();
+        private ShowPatch showPatch;
+        private ColorPatch colorPatch;
+        private HealthPump pump;
+        private int cleanupCountdown;
+        private static int styleRevision;
         private ConfigEntry<bool> enabledOption;
         private ConfigEntry<int> fillOption;
         private ConfigEntry<int> leftArmFillOption;
         private ConfigEntry<int> shadowOpacityOption;
         private ConfigEntry<int> shadowSpreadOption;
         private ConfigEntry<Contour> contourOption;
-        private Harmony harmony;
         private int settingsDirty;
         private bool warned;
 
@@ -61,6 +64,7 @@ namespace Codex.Spt.CleanHealthCondition
 
         private struct Appearance
         {
+            private readonly int revision;
             internal readonly int FillOpacity;
             internal readonly int LeftArmFill;
             internal readonly int ShadowOpacity;
@@ -68,6 +72,7 @@ namespace Codex.Spt.CleanHealthCondition
 
             internal Appearance(int fillOpacity, int shadowOpacity, int shadowSpread, int leftArmFill)
             {
+                revision = styleRevision;
                 FillOpacity = fillOpacity;
                 LeftArmFill = leftArmFill;
                 ShadowOpacity = shadowOpacity;
@@ -76,7 +81,7 @@ namespace Codex.Spt.CleanHealthCondition
 
             internal bool Matches(Appearance other)
             {
-                return FillOpacity == other.FillOpacity && LeftArmFill == other.LeftArmFill &&
+                return revision == other.revision && FillOpacity == other.FillOpacity && LeftArmFill == other.LeftArmFill &&
                     ShadowOpacity == other.ShadowOpacity && ShadowSpread == other.ShadowSpread;
             }
 
@@ -104,12 +109,14 @@ namespace Codex.Spt.CleanHealthCondition
 
         private sealed class PanelState
         {
+            internal CharacterHealthPanel Panel;
             internal Layer[] Layers;
         }
 
         private sealed class Layer
         {
             internal readonly Image Image;
+            internal readonly IntPtr Key;
             internal readonly Sprite Source;
             internal readonly int Index;
             internal Sprite Applied;
@@ -119,6 +126,7 @@ namespace Codex.Spt.CleanHealthCondition
             internal Layer(Image image, Sprite source, int index)
             {
                 Image = image;
+                Key = image.Pointer;
                 Source = source;
                 Index = index;
             }
@@ -144,78 +152,68 @@ namespace Codex.Spt.CleanHealthCondition
 
                 reference.ApplyBackground(output, selected);
                 Texture2D texture = Sprite.texture;
-                texture.SetPixels32(output);
+                texture.SetPixels32(output, 0);
                 texture.Apply(false, false);
                 appearance = selected;
             }
         }
 
-        private void Awake()
+        public override void Load()
         {
-            enabledOption = Config.Bind("Health Condition", "Enabled", true,
-                "Use the selected reference silhouette in the raid HUD. Toggle at any time.");
-            contourOption = Config.Bind("Health Condition", "Reference", Contour.Clean,
-                "StockEFT is the original. Photo1, Photo2, Photo3 and Clean use the original outline and their own fill.");
-            fillOption = Config.Bind("Health Condition", "Fill Opacity", 100,
-                new ConfigDescription("100% matches the stock fill transparency. The outline and injury colors stay visible at lower values.",
-                    new AcceptableValueRange<int>(0, 100)));
-            leftArmFillOption = Config.Bind("Health Condition", "Left Arm Fill", 80,
-                new ConfigDescription("Fill inside the arm on the left side of the screen, as a percentage of Fill Opacity. Changes live.",
-                    new AcceptableValueRange<int>(0, 100)));
-            shadowOpacityOption = Config.Bind("Health Condition", "Shadow Opacity", 0,
-                new ConfigDescription("Strength of the separate soft shadow. 0% leaves the area outside the outline transparent.",
-                    new AcceptableValueRange<int>(0, 100)));
-            shadowSpreadOption = Config.Bind("Health Condition", "Shadow Spread", 100,
-                new ConfigDescription("How far the shadow extends outward. 100% is the stock reach.",
-                    new AcceptableValueRange<int>(25, 200)));
-
-            harmony = new Harmony(Id);
             try
             {
-                InstallPatch(harmony);
+                Configure();
+                ReadOptions();
+                pump = AddComponent<HealthPump>();
+                showPatch = new ShowPatch();
+                colorPatch = new ColorPatch();
+                showPatch.Enable();
+                colorPatch.Enable();
+                if (!showPatch.IsActive || !colorPatch.IsActive)
+                    throw new InvalidOperationException("Health HUD hooks could not be enabled.");
                 instance = this;
                 Config.SettingChanged += MarkSettingsDirty;
-                Logger.LogInfo("Stock outline styles, fill opacity and shadow controls are available in F12.");
+                Log.LogInfo("Clean Health Condition 2.0.0 ready. Extras integrated. Show and ApplyColor patches active.");
             }
             catch (Exception error)
             {
-                harmony.UnpatchSelf();
-                Logger.LogError("Could not install the raid health silhouette patch: " + error);
+                Log.LogError("Health HUD initialization failed. " + error);
+                Unload();
             }
         }
 
-        internal static void InstallPatch(Harmony harmony)
+        private sealed class ShowPatch : ModulePatch
         {
-            if (typeof(CharacterHealthPanel).Module.ModuleVersionId != new Guid("cc2d80b0-6d5b-4cb1-a581-6d2cc901d4c7"))
-                throw new NotSupportedException("The installed SPT client differs from the tested 40743 build.");
+            protected override MethodBase GetTargetMethod() =>
+                typeof(CharacterHealthPanel).GetMethod(nameof(CharacterHealthPanel.Show), new[] { typeof(IHealthController) });
 
-            var show = AccessTools.DeclaredMethod(typeof(CharacterHealthPanel), "Show", new[] { typeof(IHealthController) });
-            if (show == null)
-                throw new MissingMethodException(typeof(CharacterHealthPanel).FullName, "Show");
-            var updatePart = AccessTools.DeclaredMethod(typeof(BodyPartImage), "Update", Type.EmptyTypes);
-            if (updatePart == null)
-                throw new MissingMethodException(typeof(BodyPartImage).FullName, "Update");
-
-            harmony.Patch(show, postfix: new HarmonyMethod(typeof(Plugin), "OnPanelShown"));
-            harmony.Patch(updatePart, postfix: new HarmonyMethod(typeof(Plugin), "OnPartUpdated"));
+            [PatchPostfix]
+            private static void After(CharacterHealthPanel __instance)
+            {
+                if (instance == null || __instance == null) return;
+                try { instance.TrackPanel(__instance); }
+                catch (Exception error) { instance.WarnOnce(error); }
+            }
         }
 
-        private static void OnPanelShown(CharacterHealthPanel __instance)
+        private sealed class ColorPatch : ModulePatch
         {
-            if (instance != null && __instance != null)
-                instance.TrackPanel(__instance);
-        }
+            protected override MethodBase GetTargetMethod() =>
+                typeof(BodyPartImage).GetMethod(nameof(BodyPartImage.ApplyColor), Type.EmptyTypes);
 
-        private static void OnPartUpdated(BodyPartImage __instance)
-        {
-            if (instance != null && __instance != null)
-                instance.RefreshDamage(__instance._bodyPartImage);
+            [PatchPostfix]
+            private static void After(BodyPartImage __instance)
+            {
+                if (instance == null || instance.bodyLayers.Count == 0 || __instance == null) return;
+                try { instance.RefreshDamage(__instance._bodyPartImage); }
+                catch (Exception error) { instance.WarnOnce(error); }
+            }
         }
 
         private void RefreshDamage(Image image)
         {
             Layer layer;
-            if (image == null || !bodyLayers.TryGetValue(image, out layer)) return;
+            if (image == null || !bodyLayers.TryGetValue(image.Pointer, out layer)) return;
 
             bool adjust = ShouldAdjustNativeFill(image.color, layer.FillOpacity);
             if (adjust == layer.ReducedFill || image.overrideSprite != layer.Applied) return;
@@ -243,33 +241,55 @@ namespace Codex.Spt.CleanHealthCondition
 
         private void TrackPanel(CharacterHealthPanel panel)
         {
-            for (int index = panels.Count - 1; index >= 0; index--)
+            PrunePanels();
+            var state = panels.Find(p => p.Panel == panel);
+            if (state == null)
             {
-                CharacterHealthPanel target;
-                if (!panels[index].TryGetTarget(out target) || target == null)
-                    panels.RemoveAt(index);
+                state = new PanelState { Panel = panel };
+                panels.Add(state);
             }
-
-            PanelState state;
-            if (!states.TryGetValue(panel, out state))
-            {
-                state = new PanelState();
-                states.Add(panel, state);
-                panels.Add(new WeakReference<CharacterHealthPanel>(panel));
-            }
-
             RefreshPanel(panel, state, enabledOption.Value, SelectedContour(), SelectedAppearance());
+            if (state.Layers != null && !reportedReady)
+            {
+                reportedReady = true;
+                Log.LogInfo("Raid health HUD matched. All eight layers applied.");
+            }
+        }
+
+        private bool reportedReady;
+
+        private void PrunePanels()
+        {
+            for (int i = panels.Count - 1; i >= 0; --i)
+            {
+                if (panels[i].Panel != null) continue;
+                RestorePanel(panels[i]);
+                panels.RemoveAt(i);
+            }
+            if (panels.Count == 0 && contours.Count != 0) ReleaseTextures();
+        }
+
+        internal static void Tick()
+        {
+            var owner = instance;
+            if (owner == null) return;
+            try
+            {
+                if (owner.panels.Count > 0 && --owner.cleanupCountdown <= 0)
+                {
+                    owner.cleanupCountdown = 120;
+                    owner.PrunePanels();
+                }
+                if (Interlocked.Exchange(ref owner.settingsDirty, 0) == 0) return;
+                owner.ReadOptions();
+                owner.RefreshTrackedPanels(owner.enabledOption.Value, owner.SelectedContour(), owner.SelectedAppearance());
+            }
+            catch (Exception error) { owner.WarnOnce(error); }
         }
 
         private void MarkSettingsDirty(object sender, SettingChangedEventArgs args)
         {
             Interlocked.Exchange(ref settingsDirty, 1);
-        }
-
-        private void Update()
-        {
-            if (Interlocked.Exchange(ref settingsDirty, 0) != 0)
-                RefreshTrackedPanels(enabledOption.Value, SelectedContour(), SelectedAppearance());
         }
 
         private Contour SelectedContour()
@@ -285,26 +305,15 @@ namespace Codex.Spt.CleanHealthCondition
 
         private void RefreshTrackedPanels(bool enabled, Contour contour, Appearance appearance)
         {
-            for (int index = panels.Count - 1; index >= 0; index--)
-            {
-                CharacterHealthPanel panel;
-                if (!panels[index].TryGetTarget(out panel) || panel == null)
-                {
-                    panels.RemoveAt(index);
-                    continue;
-                }
-
-                PanelState state;
-                if (states.TryGetValue(panel, out state))
-                    RefreshPanel(panel, state, enabled, contour, appearance);
-            }
+            foreach (var state in panels)
+                if (state.Panel != null) RefreshPanel(state.Panel, state, enabled, contour, appearance);
         }
 
         private void RefreshPanel(CharacterHealthPanel panel, PanelState state, bool enabled, Contour contour, Appearance appearance)
         {
             try
             {
-                if (enabled && !(contour == Contour.StockEFT && appearance.IsStock))
+                if (enabled && !(contour == Contour.StockEFT && appearance.IsStock && !HasRefinements))
                     ApplySilhouette(panel, state, contour, appearance);
                 else
                     RestorePanel(state);
@@ -319,7 +328,7 @@ namespace Codex.Spt.CleanHealthCondition
         {
             if (warned) return;
             warned = true;
-            Logger.LogWarning("Could not update the raid health silhouette: " + error.Message);
+            Log.LogWarning("Could not update the raid health silhouette: " + error.Message);
         }
 
         private void ApplySilhouette(CharacterHealthPanel panel, PanelState state, Contour contour, Appearance appearance)
@@ -337,7 +346,7 @@ namespace Codex.Spt.CleanHealthCondition
                 Image image = images[index];
                 Sprite source = GetOriginalSprite(image, index);
                 if (source == null)
-                    return;
+                    throw new InvalidOperationException("Unexpected HUD layer " + SpriteNames[index] + ". Leaving native artwork in place.");
 
                 Sprite active = image.overrideSprite;
                 Layer existing = state.Layers == null ? null : state.Layers[index];
@@ -349,6 +358,7 @@ namespace Codex.Spt.CleanHealthCondition
                 prior[index] = active;
             }
 
+            artwork ??= new Artwork(ReadFootprint());
             ContourArt art;
             if (!contours.TryGetValue(contour, out art))
             {
@@ -402,8 +412,8 @@ namespace Codex.Spt.CleanHealthCondition
                 layer.Applied = replacements[index];
                 layer.FillOpacity = fillOpacity;
                 layer.ReducedFill = ShouldAdjustNativeFill(layer.Image.color, fillOpacity);
-                bodyLayers.Remove(layer.Image);
-                if (fillOpacity < 100) bodyLayers.Add(layer.Image, layer);
+                bodyLayers.Remove(layer.Key);
+                if (fillOpacity < 100) bodyLayers.Add(layer.Key, layer);
             }
 
             state.Layers = layers;
@@ -416,8 +426,8 @@ namespace Codex.Spt.CleanHealthCondition
 
             foreach (Layer layer in state.Layers)
             {
+                bodyLayers.Remove(layer.Key);
                 if (layer.Image == null) continue;
-                bodyLayers.Remove(layer.Image);
                 if (layer.Applied != null && layer.Applied != layer.Source && layer.Image.overrideSprite == layer.Applied)
                     layer.Image.overrideSprite = null;
             }
@@ -431,7 +441,7 @@ namespace Codex.Spt.CleanHealthCondition
             {
                 var output = new Color32[ReferenceArt.Width * ReferenceArt.Height];
                 art.Reference.ApplyBackground(output, appearance);
-                variant = new BackgroundVariant(CreateVariant(source, output, ReferenceArt.Scale, true), output, appearance);
+                variant = new BackgroundVariant(CreateVariant(source, output, ReferenceArt.Scale), output, appearance);
                 art.Backgrounds.Add(source, variant);
             }
             return variant;
@@ -459,30 +469,30 @@ namespace Codex.Spt.CleanHealthCondition
                 return null;
 
             Sprite sprite = image.sprite;
-            if (sprite == null || sprite.name != SpriteNames[index] || sprite.packed || sprite.associatedAlphaSplitTexture != null)
+            if (sprite == null || sprite.name != SpriteNames[index])
                 return null;
 
+            // Build 48982 packs all eight sprites into the battlescreen atlas.
+            // Its texture dimensions and packing rotations are unrelated to our RGBA data.
             Rect rect = sprite.rect;
-            Texture2D texture = sprite.texture;
-            return texture != null && texture.width == Widths[index] && texture.height == Heights[index] &&
-                rect.x == 0 && rect.y == 0 && rect.width == Widths[index] && rect.height == Heights[index] ? sprite : null;
+            return rect.width == Widths[index] && rect.height == Heights[index] ? sprite : null;
         }
 
-        private static Sprite CreateVariant(Sprite source, Color32[] pixels, int scale, bool keepReadable)
+        private static Sprite CreateVariant(Sprite source, Color32[] pixels, int scale)
         {
-            Texture2D stock = source.texture;
-            var texture = new Texture2D(stock.width * scale, stock.height * scale, TextureFormat.RGBA32, false,
-                scale == 1 && !stock.isDataSRGB);
+            Rect rect = source.rect;
+            int width = (int)rect.width * scale, height = (int)rect.height * scale;
+            if (pixels.Length != width * height) throw new InvalidOperationException("Incorrect HUD layer size.");
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false, false);
             Sprite sprite = null;
             try
             {
-                texture.name = "Clean Health Condition / " + stock.name;
+                texture.name = "Clean Health Condition / " + source.name;
                 texture.hideFlags = HideFlags.HideAndDontSave;
-                texture.filterMode = scale == 1 ? stock.filterMode : FilterMode.Bilinear;
+                texture.filterMode = FilterMode.Bilinear;
                 texture.wrapMode = TextureWrapMode.Clamp;
-                texture.SetPixels32(pixels);
-                texture.Apply(false, !keepReadable);
-                Rect rect = source.rect;
+                texture.SetPixels32(pixels, 0);
+                texture.Apply(false, false);
                 Vector2 pivot = source.pivot;
                 sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(pivot.x / rect.width, pivot.y / rect.height),
                     source.pixelsPerUnit * scale, 1, SpriteMeshType.FullRect, source.border * scale, false);
@@ -509,15 +519,23 @@ namespace Codex.Spt.CleanHealthCondition
             UnityEngine.Object.Destroy(texture);
         }
 
-        private void OnDestroy()
+        public override bool Unload()
         {
-            if (!ReferenceEquals(instance, this))
-                return;
-
+            if (instance == this) instance = null;
             Config.SettingChanged -= MarkSettingsDirty;
-            harmony.UnpatchSelf();
-            instance = null;
-            RefreshTrackedPanels(false, Contour.Clean, default(Appearance));
+            if (colorPatch?.IsActive == true) colorPatch.Disable();
+            if (showPatch?.IsActive == true) showPatch.Disable();
+            if (pump != null) UnityEngine.Object.Destroy(pump);
+            foreach (var state in panels) RestorePanel(state);
+            panels.Clear();
+            ReleaseTextures();
+            artwork = null;
+            return true;
+        }
+
+        private void ReleaseTextures()
+        {
+            bodyLayers.Clear();
             foreach (ContourArt art in contours.Values)
             {
                 foreach (BackgroundVariant variant in art.Backgrounds.Values)
@@ -526,7 +544,12 @@ namespace Codex.Spt.CleanHealthCondition
             foreach (NativeBodyFill fill in bodyFills.Values) fill.Destroy();
             bodyFills.Clear();
             contours.Clear();
-            panels.Clear();
         }
+    }
+
+    public sealed class HealthPump : MonoBehaviour
+    {
+        public HealthPump(IntPtr pointer) : base(pointer) { }
+        public void LateUpdate() => Plugin.Tick();
     }
 }

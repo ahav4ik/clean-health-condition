@@ -56,10 +56,25 @@ namespace Codex.Spt.CleanHealthCondition
             internal void ApplyBackground(Color32[] output, Appearance appearance)
             {
                 ApplyFill(output, appearance.FillOpacity, appearance.LeftArmFill);
-                if (appearance.ShadowOpacity == 0) return;
+                if (roundShoulder) artwork.Shoulder.ApplyBackground(output);
+                if (smoothRightArm) artwork.Limbs.SmoothRightBackground(output);
+                byte[] field = null;
+                if (appearance.ShadowOpacity > 0)
+                    field = evenShadow ? artwork.GetShadow(roundShoulder).AtSpread(appearance.ShadowSpread)
+                        : (shadow ??= new ShadowField(full)).AtSpread(appearance.ShadowSpread);
 
-                if (shadow == null) shadow = new ShadowField(full);
-                byte[] field = shadow.AtSpread(appearance.ShadowSpread);
+                if (customPalette)
+                    OutlineLighting.ApplyPalette(output, artwork.Limbs.For(roundShoulder, smoothRightArm).Fill,
+                        contourColor, fillColor, shadowColor, field, appearance.ShadowOpacity);
+                else if (field != null) PaintShadow(output, appearance, field);
+
+                if (glowBrightness > 0)
+                    OutlineLighting.Glow(output, artwork.Limbs.For(roundShoulder, smoothRightArm).Glow,
+                        customPalette ? contourColor : new Color { r = .68f, g = .68f, b = .67f, a = 1 }, glowBrightness);
+            }
+
+            private static void PaintShadow(Color32[] output, Appearance appearance, byte[] field)
+            {
                 for (int i = 0; i < PixelCount; i++)
                 {
                     Color32 pixel = output[i];
@@ -69,7 +84,7 @@ namespace Codex.Spt.CleanHealthCondition
                     int under = (255 - pixel.a) * shade;
                     int total = paint + under;
                     double retained = paint / (double)total;
-                    output[i] = new Color32(Encode(Linear[pixel.r] * retained), Encode(Linear[pixel.g] * retained),
+                    output[i] = Pixels.Rgba(Encode(Linear[pixel.r] * retained), Encode(Linear[pixel.g] * retained),
                         Encode(Linear[pixel.b] * retained), (byte)((total + 127) / 255));
                 }
             }
@@ -100,7 +115,7 @@ namespace Codex.Spt.CleanHealthCondition
                     int a = original.a * fill;
                     int b = empty.a * (100 - fill);
                     int sum = a + b;
-                    output[index] = sum == 0 ? new Color32() : new Color32(
+                    output[index] = sum == 0 ? default(Color32) : Pixels.Rgba(
                         Blend(original.r, empty.r, a, b, sum), Blend(original.g, empty.g, a, b, sum),
                         Blend(original.b, empty.b, a, b, sum), (byte)((sum + 50) / 100));
                 }
@@ -121,7 +136,7 @@ namespace Codex.Spt.CleanHealthCondition
                 }
             }
 
-            private static Color32 ColorAt(byte[] bytes, int i) { return new Color32(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]); }
+            private static Color32 ColorAt(byte[] bytes, int i) { return Pixels.Rgba(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]); }
 
             private static byte Blend(byte a, byte b, int weightA, int weightB, int sum)
             {
