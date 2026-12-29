@@ -1,29 +1,27 @@
-# Forge listing
+# Clean Health Condition 2.0.0
 
-Name: Clean Health Condition
+**SPT 5.0.1 · EFT 48982 · UI · MIT · Fika unverified**
 
-GUID: local.codex.spt.cleanhealthcondition
+GUID `local.codex.spt.cleanhealthcondition`
 
-Category: UI
+Customize your raid health silhouette with five presets, outline glow, custom colors, independent arm fill and adjustable shadows. Change the look mid-raid with F12.
 
-License: MIT License (original source; artwork attribution in ASSETS.md)
+**Extras is now included.** Starting with 2.0.0, one DLL provides all features. Remove `Codex.HealthRefinements.dll` before upgrading. Keep the old configuration file to import your Extras settings.
 
-Teaser: Customize the raid health silhouette with five presets, adjustable fill, a separate arm fill control, and live shadow settings.
+## Features
 
-Version: 1.10.0
+- StockEFT, Photo1, Photo2, Photo3 and Clean.
+- Healthy fill opacity and separate screen-left arm control.
+- Outline glow, custom colors, shadow opacity, spread and even falloff.
+- Shoulder and arm smoothing, plus optional Strict damage edges.
+- Original game injury colors.
 
-SPT Version Constraint: 4.1.6
+## Installation
 
-Fika Compatibility: Compatibility Unknown
+Close the game, remove the standalone Extras DLL if present and extract `CleanHealthCondition-2.0.0.zip` into your SPT directory. The plugin goes in `BepInEx/plugins/Codex.CleanHealthCondition.dll`. Open **F12 → Clean Health Condition**.
 
-Mod Dependencies: none
+## Removal
 
-Suggested GitHub repository name: clean-health-condition
+Close the game and remove `BepInEx/plugins/Codex.CleanHealthCondition.dll`.
 
-Upload the repository contents first, then publish a GitHub release tagged v1.10.0 with the generated CleanHealthCondition-1.10.0.zip attached. Use that release asset's direct download URL on Forge. Scan this exact ZIP on VirusTotal and use its report URL.
-
-Publish the Forge version and the main mod listing separately.
-
-## Description
-
-Use the features, installation, settings, compatibility, and removal sections from README.md. Extras is a separate optional addon and is not included in this package.
+Created by ahav4ik with OpenAI Codex assistance. MIT license for original source code.

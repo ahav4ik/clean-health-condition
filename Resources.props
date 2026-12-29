@@ -1,0 +1,20 @@
+<Project>
+  <ItemGroup>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/StockEFT.atlas.gz" LogicalName="CleanHealth.Reference.StockEFT.gz" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/Photo1.atlas.gz" LogicalName="CleanHealth.Reference.Photo1.gz" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/Photo2.atlas.gz" LogicalName="CleanHealth.Reference.Photo2.gz" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/Photo3.atlas.gz" LogicalName="CleanHealth.Reference.Photo3.gz" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/Clean.atlas.gz" LogicalName="CleanHealth.Reference.Clean.gz" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/battle_head.bin" LogicalName="CleanHealth.NativeFill.battle_head" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/battle_chest.bin" LogicalName="CleanHealth.NativeFill.battle_chest" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/battle_belly.bin" LogicalName="CleanHealth.NativeFill.battle_belly" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/battle_hand_left.bin" LogicalName="CleanHealth.NativeFill.battle_hand_left" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/battle_hand_right.bin" LogicalName="CleanHealth.NativeFill.battle_hand_right" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/battle_leg_left.bin" LogicalName="CleanHealth.NativeFill.battle_leg_left" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/battle_leg_right.bin" LogicalName="CleanHealth.NativeFill.battle_leg_right" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/StockShadow.bin" LogicalName="CleanHealth.StockShadow" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/LeftArmFill.bin" LogicalName="CleanHealth.LeftArmFill" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/Footprint.bin" LogicalName="HealthRefinements.Footprint" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)assets/LimbMasks.gz" LogicalName="HealthRefinements.LimbMasks" />
+  </ItemGroup>
+</Project>
