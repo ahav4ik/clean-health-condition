@@ -12,5 +12,7 @@
   "CleanHealth.NativeFill.battle_leg_left": "battle_leg_left.bin",
   "CleanHealth.NativeFill.battle_leg_right": "battle_leg_right.bin",
   "CleanHealth.StockShadow": "StockShadow.bin",
-  "CleanHealth.LeftArmFill": "LeftArmFill.bin"
+  "CleanHealth.LeftArmFill": "LeftArmFill.bin",
+  "HealthRefinements.Footprint": "Footprint.bin",
+  "HealthRefinements.LimbMasks": "LimbMasks.gz"
 }
